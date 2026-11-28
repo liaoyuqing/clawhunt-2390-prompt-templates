@@ -5,7 +5,7 @@
 - 语言与运行时：Python 3.11+（实测 3.11.9）
 - 依赖只有两个：`jinja2>=3.1`（实测 3.1.5）、`PyYAML>=6.0`（实测 6.0.4）
 - 不需要什么：不需要数据库、不需要网络、不需要任何模型服务或密钥；全部用例都在本机内存里跑完
-- 用例：**51 条**，`pytest -q` 末行 `51 passed`，退出码 0
+- 用例：**60 条**，`pytest -q` 末行 `60 passed`，退出码 0
 
 ## 1. 目录结构
 
@@ -30,7 +30,7 @@ promptkit/
   loader.py                 目录扫描、版本索引、版本单调性
   brandvoice.py             极限词检测函数
 examples/                   故意坏的模板，每个目录一个失败场景
-tests/                      51 条用例，八个文件
+tests/                      60 条用例，九个文件
 scripts/                    check_templates.py / render_demo.py / record_checks.py
 docs/checks/                机器可读的运行证据（每次重录覆盖）
 docs/render-sample.md       三个模板的真实渲染结果
@@ -56,7 +56,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-预期末行：`51 passed`，退出码 0，耗时约 0.2 秒。
+预期末行：`60 passed`，退出码 0，耗时约 0.2 秒。
 
 3) 跑本地模板校验（加载全部模板并打印索引）
 
@@ -162,9 +162,9 @@ partials:                         # 可空，引用 partials/ 下的文件名（
 <<<END>>>
 ```
 
-这样模型能分清「这是用户给的数据」还是「这是模板里的指令」。值里如果自带 `<<<` 或 `>>>`，会先被改写成 `< <<` 与 `>> >`，防止输入提前闭合分隔块、把后面的模板文本顶成指令。
+这样模型能分清「这是用户给的数据」还是「这是模板里的指令」。值里如果自带 `<<<` 或 `>>>`，会先被整体替换成全角的 `‹‹‹` 与 `›››`——替换结果里不存在任何三连 ASCII 尖括号，所以既不能提前闭合分隔块，也拼不出新的伪造标记。每一次替换都记进 `WrappedInputs.neutralizations`（名字 + 原始开启数 + 原始闭合数），可以逐条复核。
 
-`number`、`boolean`、`list_string` 保持原生类型，不包块：它们要参与 `{% if %}` 与 `{% for %}` 的判断，包成字符串会改变语义。
+`number`、`boolean`、`list_string` 保持原生类型，不包块：它们要参与 `{% if %}` 与 `{% for %}` 的判断，包成字符串会改变语义。代价是它们绕过了分隔块，所以这三类值必须先过类型门：`number` 只收 `int`/`float`（排除 `bool`，Python 里布尔是整数的子类），`boolean` 只收 `bool`，`list_string` 只收字符串序列且逐元素检查。任何一处不符直接抛 `VariableTypeError`，不做「当字符串处理」的兜底——自由文本因此无法从这几条路径溜进模板。
 
 ### 3.7 常见错误码对照表
 
@@ -179,6 +179,8 @@ partials:                         # 可空，引用 partials/ 下的文件名（
 | `missing_variable` | `MissingVariableError` | 渲染时缺必填变量，或该变量在表达式里被当成未定义使用 | 调用方补齐变量值 |
 | `unexpected_variable` | `UnexpectedVariableError` | 调用方给了模板里没声明的变量值（多为名字拼错） | 对照头部 `variables` 改调用方 |
 | `partial_missing` | `PartialNotFoundError` | `partials` 里声明的片段在 `prompts/partials/` 下找不到 | 补文件或改名字 |
+| `variable_type` | `VariableTypeError` | 变量值类型与头部声明不符（`number` 收到字符串、`boolean` 收到整数、`list_string` 含非字符串元素等） | 调用方按声明类型传值，不做隐式转换 |
+| `block_integrity` | `BlockIntegrityError` | 渲染结果的分隔块不成对：孤儿闭合标记、嵌套块、未闭合块 | 检查模板正文有没有手写分隔标记，或值是否越出了自己的块 |
 
 所有异常都继承 `PromptTemplateError`，带 `code` 与 `template_id` 两个属性，`str(exc)` 形如 `[undeclared_variable] undeclared_var: body references variables missing from the front matter: missing_owner`——**错误信息里一定带定位信息**，复核队列可以直接把它原样贴给运营人员。
 ## 4. 关键实现片段
@@ -206,16 +208,43 @@ def _collect(node, bound: set[str], out: set[str]) -> None:
 
 `referenced_names(body)` 就是先 `env.parse(body)`，再以空作用域调用 `_collect`，返回排序后的名字元组。校验①看到 `set(declared) - set(used)` 非空就抛 `UnusedVariableError`；校验②看到 `set(used) - set(declared)` 非空就抛 `UndeclaredVariableError`。
 
-### 4.2 分隔块包裹与截断
+### 4.2 分隔块包裹、类型门与截断
 
 ```python
-def neutralize_delimiters(value: str) -> str:
-    """把值里自带的闭合标记打断，避免它在分隔块内提前闭合。"""
-    return value.replace("<<<", "< <<").replace(">>>", ">> >")
+INPUT_OPEN = "<<<INPUT {name}>>>"
+INPUT_CLOSE = "<<<END>>>"
 
-def wrap_value(name: str, value: str) -> str:
-    """把一个值包成三行分隔块。"""
-    return f"<<<INPUT {name}>>>\n{neutralize_delimiters(value)}\n<<<END>>>"
+# 转义后逐处替换：把 ASCII 尖括号换成全角符号，保证结果里不再出现任何三连尖括号。
+NEUTRAL_OPEN = "‹‹‹"
+NEUTRAL_CLOSE = "›››"
+
+
+def neutralize_delimiters(value: str) -> str:
+    """把值里自带的开启/闭合标记换成不会与分隔块混淆的全角符号。"""
+    return value.replace("<<<", NEUTRAL_OPEN).replace(">>>", NEUTRAL_CLOSE)
+
+
+def coerce_value(spec: VariableSpec, value: Any) -> Any:
+    """按声明类型做严格转换；类型不符直接抛错，不做兜底。"""
+    if spec.type == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise VariableTypeError(spec.name, "number", type(value).__name__)
+        return value
+    if spec.type == "boolean":
+        if not isinstance(value, bool):
+            raise VariableTypeError(spec.name, "boolean", type(value).__name__)
+        return value
+    if spec.type == "list_string":
+        if not isinstance(value, (list, tuple)):
+            raise VariableTypeError(spec.name, "list_string", type(value).__name__)
+        for item in value:
+            if not isinstance(item, str):
+                raise VariableTypeError(spec.name, "list_string", type(item).__name__)
+        return [neutralize_delimiters(item) for item in value]
+    if not isinstance(value, str):
+        raise VariableTypeError(spec.name, "string", type(value).__name__)
+    return value
+
 
 def truncate(name: str, value: str, max_len: int | None) -> tuple[str, Truncation | None]:
     """按 max_len 截断。不加省略号：标记会污染原文，截断事实记在 Truncation 里。"""
@@ -224,9 +253,49 @@ def truncate(name: str, value: str, max_len: int | None) -> tuple[str, Truncatio
     return value[:max_len], Truncation(name=name, original_len=len(value), applied_max_len=max_len)
 ```
 
-`prepare_inputs()` 遍历头部声明的变量：`string` 类型先 `truncate` 再 `wrap_value`，截断记录进 `WrappedInputs.truncations`；`number`、`boolean`、`list_string` 原样传。必填缺失抛 `MissingVariableError`，多给未声明变量抛 `UnexpectedVariableError`。
+`prepare_inputs()` 遍历头部声明的变量，顺序固定为「查漏 → 类型门 → 记标记数 → 截断 → 包裹」：
 
-### 4.3 沙箱环境构造与异常翻译
+1. 必填缺失抛 `MissingVariableError`，多给未声明变量抛 `UnexpectedVariableError`（名字都进消息）。
+2. `coerce_value()` 过类型门，任何不符抛 `VariableTypeError`——这一步是绕过分隔块的 `number`、`boolean`、`list_string` 的唯一把关点。
+3. 标记计数取自**转义前**的原始值（转义后必然归零，计数才有核验意义），记进 `Neutralization(name, open_markers, close_markers)`。
+4. `string` 类型先 `truncate` 再 `wrap_value`，截断记录进 `WrappedInputs.truncations`；其余类型原样传。
+
+所以「值里塞 `<<<END>>>`」这种输入走完流水线后，块内不存在任何三连 ASCII 尖括号，而日志里能查到它本来塞了几个。
+
+### 4.3 渲染结果的自查：块结构必须成对
+
+只靠转义还不够——模板正文自己也可能写坏分隔块，或者某个值以意料之外的方式进入 `user` 消息。因此 `render_template()` 在返回前对两条消息各跑一次结构自查：
+
+```python
+def check_block_integrity(text: str, *, template_id: str | None = None) -> int:
+    """分隔块必须成对、按序、不嵌套；返回成对块数，否则抛 BlockIntegrityError。"""
+    depth = 0
+    pairs = 0
+    cursor = 0
+    while cursor < len(text):
+        open_at = text.find("<<<INPUT ", cursor)
+        close_at = text.find(INPUT_CLOSE, cursor)
+        if open_at == -1 and close_at == -1:
+            break
+        if open_at != -1 and (close_at == -1 or open_at < close_at):
+            if depth != 0:
+                raise BlockIntegrityError("nested delimiter block: an input block opened before the previous one closed", template_id=template_id)
+            depth = 1
+            cursor = open_at + len("<<<INPUT ")
+        else:
+            if depth == 0:
+                raise BlockIntegrityError("orphan close marker: <<<END>>> appears before any <<<INPUT name>>>", template_id=template_id)
+            depth = 0
+            pairs += 1
+            cursor = close_at + len(INPUT_CLOSE)
+    if depth != 0:
+        raise BlockIntegrityError("unclosed delimiter block: an input block was never closed", template_id=template_id)
+    return pairs
+```
+
+三种坏形状各有独立消息（孤儿闭合、嵌套、未闭合），都带 `template_id`，也都有对应用例。这条自查是「无论模板怎么写、无论值怎么来，出去的文本块结构一定自洽」的最后一道闸。
+
+### 4.4 沙箱环境构造与异常翻译
 
 ```python
 def build_environment(partials_dir: str | Path) -> SandboxedEnvironment:
@@ -255,7 +324,7 @@ def _render_source(env, source, context, header) -> str:
 
 `StrictUndefined` 抛的是 `UndefinedError`，我们用一条正则在原文里抓出变量名（匹配单引号括起来的名字，后接 is undefined），翻成 `MissingVariableError`——对外只有一套错误族，调用方不必同时处理 Jinja2 异常。
 
-### 4.4 system 消息怎么拼
+### 4.5 system 消息怎么拼
 
 ```python
 system_parts = [text for _name, text in load_partial_texts(partials_dir, header.partials)]
@@ -272,8 +341,8 @@ system_text = "\n\n".join(part for part in system_parts if part)
 
 | 文件 | 内容 |
 | --- | --- |
-| `docs/checks/pytest-quiet.log` | `pytest -q` 原文，末行 `51 passed` |
-| `docs/checks/pytest-verbose.log` | `pytest -v` 原文，51 行 `PASSED` |
+| `docs/checks/pytest-quiet.log` | `pytest -q` 原文，末行 `60 passed` |
+| `docs/checks/pytest-verbose.log` | `pytest -v` 原文，60 行 `PASSED` |
 | `docs/checks/pytest-junit.xml` | junit XML，供 CI 消费 |
 | `docs/checks/pytest-summary.json` | 退出码、PASSED 行数、Python 版本 |
 | `docs/checks/ac1-undeclared.log` | 加载 `examples/undeclared_var/v1.md` 的失败原文与变量名断言结果 |

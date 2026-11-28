@@ -72,10 +72,11 @@ def test_system_block_from_template_is_appended_after_partials(weekly_digest_v1,
 
 
 def test_undefined_name_from_nested_expression_is_also_wrapped(weekly_digest_v1, partials_dir):
-    """StrictUndefined 在非变量位置触发时也要被翻成 MissingVariableError。"""
-    broken_body = weekly_digest_v1.body + "\n补充：{{ highlights.missing_attribute }}"
+    """StrictUndefined 在属性链上触发时也要被翻成 MissingVariableError，且名字带出来。"""
+    broken_body = weekly_digest_v1.body + "\n补充：{{ reviewer_note.upper() }}"
     with pytest.raises(MissingVariableError) as exc:
-        render_template(weekly_digest_v1.header, broken_body, _values(member_count="x"), partials_dir)
+        render_template(weekly_digest_v1.header, broken_body, _values(), partials_dir)
+    assert exc.value.name == "reviewer_note"
     assert exc.value.template_id == "weekly_digest"
 
 

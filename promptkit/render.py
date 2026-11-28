@@ -12,7 +12,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from .errors import MissingVariableError, TemplateLoadError
 from .frontmatter import TemplateHeader
-from .wrap import Truncation, prepare_inputs
+from .wrap import Neutralization, check_block_integrity, prepare_inputs
 
 SYSTEM_BLOCK_RE = re.compile(
     r"\{%\s*block\s+system\s*%\}(?P<body>.*?)\{%\s*endblock\s*%\}",
@@ -50,6 +50,7 @@ class RenderResult:
     version: int
     messages: list[ChatMessage] = field(default_factory=list)
     truncations: list[Truncation] = field(default_factory=list)
+    neutralizations: list[Neutralization] = field(default_factory=list)
 
     @property
     def system(self) -> str:
@@ -125,9 +126,13 @@ def render_template(
     system_text = "\n\n".join(part for part in system_parts if part)
 
     user_text = _render_source(env, user_source, prepared.values, header).strip("\n")
+    # 最后一道防线：块结构不自洽就不返回结果，避免内容越出隔离块。
+    check_block_integrity(user_text, template_id=header.template_id)
+    check_block_integrity(system_text, template_id=header.template_id)
     return RenderResult(
         template_id=header.template_id,
         version=header.version,
         messages=[ChatMessage(role="system", content=system_text), ChatMessage(role="user", content=user_text)],
         truncations=list(prepared.truncations),
+        neutralizations=list(prepared.neutralizations),
     )

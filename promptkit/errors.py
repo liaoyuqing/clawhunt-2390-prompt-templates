@@ -106,6 +106,34 @@ class MissingVariableError(PromptTemplateError):
         super().__init__(msg, template_id=template_id)
 
 
+class VariableTypeError(PromptTemplateError):
+    """变量值类型与声明不符（例如把一段自由文本塞进 number）。
+
+    这类错误必须在包裹阶段拦下：number / boolean 是唯一以原生类型进入渲染上下文的值，
+    它们的原文不会被分隔块包住，因此不能让任意文本流到那里。
+    """
+
+    code = "variable_type"
+
+    def __init__(self, name: str, expected: str, actual: str, *, template_id: str | None = None) -> None:
+        self.name = name
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"variable {name!r} declares type {expected} but received {actual}",
+            template_id=template_id,
+        )
+
+
+class BlockIntegrityError(PromptTemplateError):
+    """渲染结果的分隔块不成对或出现嵌套——说明有内容越出了自己的隔离块。"""
+
+    code = "block_integrity"
+
+    def __init__(self, detail: str, *, template_id: str | None = None) -> None:
+        super().__init__(detail, template_id=template_id)
+
+
 class PartialNotFoundError(PromptTemplateError):
     """头部 partials 里声明的片段在 partials/ 下不存在。"""
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .brandvoice import EXTREME_WORDS, assert_brand_voice, lint_extreme_words
 from .errors import (
+    BlockIntegrityError,
     FrontmatterError,
     MissingVariableError,
     PartialNotFoundError,
@@ -11,6 +12,7 @@ from .errors import (
     UndeclaredVariableError,
     UnexpectedVariableError,
     UnknownFeatureError,
+    VariableTypeError,
     UnusedVariableError,
     VersionOrderError,
 )
@@ -26,9 +28,22 @@ from .validate import (
     referenced_names,
     validate_all,
 )
-from .wrap import Truncation, WrappedInputs, neutralize_delimiters, prepare_inputs, truncate, wrap_value
+from .wrap import (
+    check_block_integrity,
+    count_markers,
+    Neutralization,
+    Truncation,
+    WrappedInputs,
+    neutralize_delimiters,
+    prepare_inputs,
+    truncate,
+    wrap_value,
+)
 
 __all__ = [
+    "BlockIntegrityError",
+    "check_block_integrity",
+    "count_markers",
     "EXTREME_WORDS",
     "assert_brand_voice",
     "lint_extreme_words",
@@ -39,6 +54,7 @@ __all__ = [
     "TemplateLoadError",
     "UndeclaredVariableError",
     "UnexpectedVariableError",
+    "VariableTypeError",
     "UnknownFeatureError",
     "UnusedVariableError",
     "VersionOrderError",
@@ -63,6 +79,7 @@ __all__ = [
     "check_version_order",
     "referenced_names",
     "validate_all",
+    "Neutralization",
     "Truncation",
     "WrappedInputs",
     "neutralize_delimiters",

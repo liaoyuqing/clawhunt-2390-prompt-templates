@@ -1,6 +1,6 @@
 {
   "quiet_exit": 0,
   "verbose_exit": 0,
-  "passed_lines": 51,
+  "passed_lines": 60,
   "python": "3.11.9"
 }

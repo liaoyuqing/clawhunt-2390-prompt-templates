@@ -1,0 +1,7 @@
+scenario=missing_required_variable
+missing=week_label
+error=MissingVariableError
+var_in_message=True
+code=missing_variable
+message=[missing_variable] weekly_digest: required variable 'week_label' has no value
+with_all_vars=OK roles=['system', 'user']

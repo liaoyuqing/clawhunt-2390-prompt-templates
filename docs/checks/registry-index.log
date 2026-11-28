@@ -1,0 +1,2 @@
+template_id=campaign_copy versions=[1] feature_code=ops.campaign_copy variables=3 partials=['brand_voice', 'safety_rules']
+template_id=weekly_digest versions=[1, 2] feature_code=ops.weekly_digest variables=5 partials=['brand_voice', 'safety_rules']

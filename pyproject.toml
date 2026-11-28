@@ -1,0 +1,11 @@
+[project]
+name = "promptkit"
+version = "1.0.0"
+description = "Ops prompt template loader with版本化 front matter, strict validation and sandboxed rendering"
+requires-python = ">=3.11"
+dependencies = ["jinja2>=3.1", "PyYAML>=6.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning"]

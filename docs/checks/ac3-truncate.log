@@ -1,0 +1,10 @@
+scenario=over_max_len_truncation
+variable=week_label
+max_len=40
+input_len=200
+rendered_len=40
+inside_block=True
+truncations=1
+truncation_record=name:week_label,original_len:200,applied_max_len:40
+reverse_control_exact_40_chars_truncations=0
+hostile_close_markers_expected=2 actual=2

@@ -1,0 +1,6 @@
+template=undeclared_var/v1
+error=UndeclaredVariableError
+names=['missing_owner']
+var_in_message=True
+code=undeclared_variable
+message=[undeclared_variable] undeclared_var: body references variables missing from the front matter: missing_owner
